@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-9m0uBQiBGVFHEi19jXux4yH8DaQyMqQNt2ZuJVEFZr8=' 'sha256-vSumNnAK5DkZuDOKnYvDy5kxc1CuXC1pcc5fod9eEZc='; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob:; connect-src 'none'; base-uri 'none'; form-action 'none'; object-src 'none'; upgrade-insecure-requests">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-9m0uBQiBGVFHEi19jXux4yH8DaQyMqQNt2ZuJVEFZr8=' 'sha256-1503QuVOIWpaw2AKoiDZ0B3FotOx6QZ5vvcSZoOhJ1w='; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob:; connect-src 'none'; base-uri 'none'; form-action 'none'; object-src 'none'; upgrade-insecure-requests">
 <meta name="referrer" content="no-referrer">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Monthly Money Tracker</title>
@@ -88,6 +88,18 @@ input:focus-visible,select:focus-visible,button:focus-visible{outline:2px solid 
 .toast[hidden]{display:none}
 .toast button{background:transparent;color:var(--sky);border:0;font:inherit;font-weight:700;min-height:40px;padding:0 10px;cursor:pointer}
 .status{font-size:13px;color:#c4d6e6;white-space:nowrap}
+.pie-wrap{display:grid;grid-template-columns:minmax(120px,190px) minmax(0,1fr);gap:18px;align-items:center;margin-bottom:32px}
+@media(max-width:400px){.pie-wrap{grid-template-columns:minmax(0,1fr)}.pie-wrap svg{max-width:220px;justify-self:center}}
+.pie-wrap svg{width:100%;height:auto;display:block}
+.pie-wrap path{cursor:pointer;transition:opacity .2s}
+.pie-n{font:600 22px "Hanken Grotesk",sans-serif;fill:var(--ink)}
+.pie-c{font:13px "Hanken Grotesk",sans-serif;fill:var(--mute)}
+.pie-leg{list-style:none;margin:0;padding:0;display:grid;gap:2px}
+.pie-leg button{display:grid;grid-template-columns:12px minmax(0,1fr) auto 3.2em;gap:8px;align-items:center;width:100%;min-height:36px;padding:0 8px;border:0;border-radius:8px;background:transparent;color:var(--ink);font:inherit;font-size:15px;text-align:left;cursor:pointer}
+.pie-leg button:hover,.pie-leg button[aria-pressed=true]{background:var(--panel)}
+.pie-leg i{width:12px;height:12px;border-radius:3px}
+.pie-leg b{font-weight:500;white-space:nowrap;font-variant-numeric:tabular-nums}
+.pie-leg small{color:var(--mute);text-align:right;font-variant-numeric:tabular-nums}
 .area{transition:opacity .4s}
 @media(prefers-reduced-motion:reduce){.area{transition:none}}
 </style>
@@ -123,6 +135,8 @@ input:focus-visible,select:focus-visible,button:focus-visible{outline:2px solid 
     <p class="note" id="sampleNote" hidden>Showing sample data so you can see it working. <button class="btn ghost" id="clearSample" style="min-height:36px;padding:0 10px">Start fresh</button></p>
   </section>
   <aside>
+    <h2>Where it went</h2>
+    <div class="pie-wrap"><svg id="pie" viewBox="0 0 200 200" role="img" aria-label="Spending by category this month"></svg><ul class="pie-leg" id="pieLeg"></ul></div>
     <h2>Budgets</h2>
     <div class="bud" id="bud"></div>
     <p class="note">Tap a budget amount to change it. Spending here is this month only.</p>
@@ -221,7 +235,22 @@ function renderBud(){
   $('bud').innerHTML=CATS.map(c=>{const b=+st.budgets[c]||0,v=sp[c]||0,pc=b?Math.min(100,v/b*100):(v?100:0),ov=v>b&&(b>0||v>0);
     return`<div><div class="b-h"><b style="font-weight:500">${c}</b><span class="${ov?'over-t':''}">${esc(fmt(v,0))} of <input data-bud="${c}" type="number" min="0" step="10" value="${b}" aria-label="${c} budget"></span></div><div class="meter"><i class="${ov?'over':''}" style="width:${pc}%"></i></div></div>`}).join('');
 }
-function render(){$('cur').value=st.cur;renderHead();drawChart();renderList();renderBud()}
+const PAL={Housing:'#2f80ed',Groceries:'#3dbf8f',Dining:'#ff8a3d',Transport:'#f2b134',Utilities:'#8fd3ff',Shopping:'#ff5c8a',Fun:'#9b6dff',Health:'#2bb3a8',Other:'#a0aec0'};
+function renderPie(){
+  const sp={};for(const t of inM(month))if(t.amt<0)sp[t.cat]=(sp[t.cat]||0)-t.amt;
+  const rows=CATS.filter(c=>sp[c]>0).map(c=>[c,sp[c]]).sort((a,b)=>b[1]-a[1]),tot=rows.reduce((a,r)=>a+r[1],0),fc=$('fFilter').value;
+  if(!tot){$('pie').innerHTML='<circle cx="100" cy="100" r="80" fill="none" stroke="var(--line)" stroke-width="36"/><text x="100" y="105" text-anchor="middle" class="pie-c">No spending yet</text>';$('pieLeg').innerHTML='';return}
+  const pt=(r,a)=>`${(100+r*Math.cos(a)).toFixed(2)},${(100+r*Math.sin(a)).toFixed(2)}`;let a0=-Math.PI/2,g='';
+  for(const[c,v]of rows){const a1=a0+v/tot*2*Math.PI,dim=fc&&fc!==c?' opacity=".25"':'',tip=`<title>${c}: ${esc(fmt(v,0))} (${Math.round(v/tot*100)}%)</title>`;
+    g+=rows.length===1?`<circle data-cat="${c}" cx="100" cy="100" r="80" fill="none" stroke="${PAL[c]}" stroke-width="36"${dim}>${tip}</circle>`
+      :`<path data-cat="${c}" d="M${pt(98,a0)}A98,98 0 ${a1-a0>Math.PI?1:0} 1 ${pt(98,a1)}L${pt(62,a1)}A62,62 0 ${a1-a0>Math.PI?1:0} 0 ${pt(62,a0)}Z" fill="${PAL[c]}" stroke="var(--bg)" stroke-width="2"${dim}>${tip}</path>`;
+    a0=a1}
+  $('pie').innerHTML=g+`<text x="100" y="100" text-anchor="middle" class="pie-n">${esc(fmt(tot,0))}</text><text x="100" y="120" text-anchor="middle" class="pie-c">spent</text>`;
+  $('pieLeg').innerHTML=rows.map(([c,v])=>`<li><button data-cat="${c}" aria-pressed="${fc===c}" aria-label="Show only ${c}"><i style="background:${PAL[c]}"></i><span>${c}</span><b>${esc(fmt(v,0))}</b><small>${Math.round(v/tot*100)}%</small></button></li>`).join('');
+}
+const pickCat=e=>{const el=e.target.closest('[data-cat]');if(!el)return;const c=el.dataset.cat;$('fFilter').value=$('fFilter').value===c?'':c;renderList();renderPie()};
+$('pie').addEventListener('click',pickCat);$('pieLeg').addEventListener('click',pickCat);
+function render(){$('cur').value=st.cur;renderHead();drawChart();renderList();renderPie();renderBud()}
 
 function setKind(k){kind=k;$('tExp').setAttribute('aria-pressed',k==='exp');$('tInc').setAttribute('aria-pressed',k==='inc');$('fCat').innerHTML=(k==='inc'?['Income']:CATS).map(c=>`<option>${c}</option>`).join('')}
 function resetForm(){editing=null;$('form').reset();setKind(kind);$('fDate').value=month===TODAY.slice(0,7)?TODAY:month+'-01';$('ftitle').textContent='Add a transaction';$('fSave').textContent='Add transaction';$('fCancel').hidden=true}
@@ -240,7 +269,7 @@ $('list').addEventListener('click',e=>{const del=e.target.closest('[data-del]'),
 $('list').addEventListener('keydown',e=>{const ed=e.target.closest('[data-edit]');if(ed&&(e.key==='Enter'||e.key===' ')){e.preventDefault();startEdit(ed.dataset.edit)}});
 $('undo').onclick=()=>{if(undoState){st.tx=JSON.parse(undoState);undoState=null;commit()}$('toast').hidden=true};
 $('bud').addEventListener('change',e=>{const i=e.target.closest('[data-bud]');if(!i)return;st.budgets[i.dataset.bud]=Math.max(0,+i.value||0);commit()});
-$('q').oninput=renderList;$('fFilter').onchange=renderList;
+$('q').oninput=renderList;$('fFilter').onchange=()=>{renderList();renderPie()};
 $('fFilter').innerHTML='<option value="">All categories</option>'+['Income',...CATS].map(c=>`<option>${c}</option>`).join('');
 $('prev').onclick=()=>{month=shift(month,-1);resetForm();render()};$('next').onclick=()=>{month=shift(month,1);resetForm();render()};
 $('cur').onchange=()=>{if(CURS.includes($('cur').value)){st.cur=$('cur').value;commit()}};

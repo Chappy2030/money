@@ -2,13 +2,16 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-9m0uBQiBGVFHEi19jXux4yH8DaQyMqQNt2ZuJVEFZr8=' 'sha256-vSumNnAK5DkZuDOKnYvDy5kxc1CuXC1pcc5fod9eEZc='; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob:; connect-src 'none'; base-uri 'none'; form-action 'none'; object-src 'none'; upgrade-insecure-requests">
+<meta name="referrer" content="no-referrer">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Monthly Money Tracker</title>
 <meta name="claude:search" content="A personal finance tracker for logging income and expenses month by month. You add, edit and delete transactions, set a budget for each spending category, and see a running chart of spending against budget pace. Deep navy header with a stepped spending chart, figures for income, spending, net and savings rate, and category budget meters. Similar to a budgeting app, expense log or household ledger.">
 <meta name="description" content="Personal monthly budget and expense tracker. Data stays in your browser.">
-<link data-k rel="preconnect" href="https://fonts.googleapis.com">
-<link data-k rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@300;400;500;600;700&display=swap">
+<script data-k>if(window.top!==window.self)document.documentElement.style.display='none';</script>
+<link data-k rel="preload" href="fonts/hanken-grotesk-latin.woff2" as="font" type="font/woff2" crossorigin>
 <style data-k>
+@font-face{font-family:"Hanken Grotesk";font-style:normal;font-weight:300 700;font-display:swap;src:url(fonts/hanken-grotesk-latin.woff2) format("woff2")}
 /* VOICE work: a calm personal money tool, newspaper-graphics precision
    IDEA a bank statement crossed with a budget envelope: the month's ledger with a pace line
    PICTURE stepped mass of cumulative spending climbing against a dashed budget-pace line, today's figure at its summit
@@ -147,9 +150,14 @@ const now=new Date();const TODAY=`${now.getFullYear()}-${pad(now.getMonth()+1)}-
 const CATS=['Housing','Groceries','Dining','Transport','Utilities','Shopping','Fun','Health','Other'];
 const S=[['2026-11-01','Paycheck','Income',2850],['2026-11-01','Rent','Housing',-1650],['2026-11-02','Streaming','Fun',-15.99],['2026-11-03','Groceries','Groceries',-86.4],['2026-11-05','Gas','Transport',-48.2],['2026-11-07','Lunch with Sam','Dining',-42.5],['2026-11-08','Electric bill','Utilities',-96.3],['2026-11-09','Internet','Utilities',-65],['2026-11-10','Groceries','Groceries',-112.15],['2026-11-11','Pharmacy','Health',-18.5],['2026-11-12','Parking','Transport',-15],['2026-11-14','Pizza night','Dining',-28],['2026-11-15','Paycheck','Income',2850],['2026-11-16','Concert tickets','Fun',-72],['2026-11-17','Groceries','Groceries',-94.8],['2026-11-19','Gas','Transport',-51.1],['2026-11-20','Phone plan','Utilities',-45],['2026-11-21','Birthday dinner','Dining',-64.75],['2026-11-24','Thanksgiving shop','Groceries',-138.62],['2026-11-25','Gift','Other',-40],['2026-11-27','Black Friday coat','Shopping',-184.99],['2026-11-28','Coffee','Dining',-19.4],['2026-11-29','Groceries','Groceries',-61.3],['2026-12-01','Paycheck','Income',2850],['2026-12-01','Rent','Housing',-1650],['2026-12-02','Groceries','Groceries',-104.22],['2026-12-03','Coffee','Dining',-6.75],['2026-12-04','Gas','Transport',-46.8],['2026-12-05','Dinner out','Dining',-58.4],['2026-12-06','Holiday gifts','Shopping',-129],['2026-12-07','Streaming','Fun',-15.99],['2026-12-08','Groceries','Groceries',-72.18],['2026-12-08','Electric bill','Utilities',-102.45]];
 const sample=()=>({rev:0,sample:true,cur:'USD',budgets:{Housing:1650,Groceries:550,Dining:250,Transport:200,Utilities:220,Shopping:200,Fun:150,Health:100,Other:100},tx:S.map((r,i)=>({id:'s'+i,d:r[0],desc:r[1],cat:r[2],amt:r[3]}))});
-let st;try{st=JSON.parse($('data').textContent)}catch(e){st=null}
+const CURS=['USD','EUR','GBP','CAD','AUD'];
+const clean=d=>{if(!d||typeof d!=='object'||!Array.isArray(d.tx))return null;const b={},bs=d.budgets&&typeof d.budgets==='object'?d.budgets:{};for(const c of CATS){const v=Number(bs[c]);b[c]=isFinite(v)&&v>=0?Math.min(Math.round(v),1e9):0}
+  return{rev:Number.isInteger(d.rev)&&d.rev>=0?d.rev:0,sample:d.sample===true,cur:CURS.includes(d.cur)?d.cur:'USD',budgets:b,
+    tx:d.tx.filter(t=>t&&typeof t==='object'&&typeof t.d==='string'&&/^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/.test(t.d)&&typeof t.amt==='number'&&isFinite(t.amt)&&t.amt!==0&&Math.abs(t.amt)<1e9).slice(0,50000)
+      .map((t,i)=>({id:String(t.id??'r'+i).slice(0,40),d:t.d,desc:String(t.desc??'').slice(0,80)||'Untitled',cat:t.amt>0?'Income':CATS.includes(t.cat)?t.cat:'Other',amt:Math.round(t.amt*100)/100}))}};
+let st=null;try{st=clean(JSON.parse($('data').textContent))}catch(e){}
 if(!st)st=sample();
-let draft=null;try{draft=JSON.parse(localStorage.getItem('mmt-draft')||'null')}catch(e){}
+let draft=null;try{draft=clean(JSON.parse(localStorage.getItem('mmt-draft')||'null'))}catch(e){}
 if(draft&&draft.rev>st.rev)st=draft;
 const latest=st.tx.reduce((m,t)=>t.d>m?t.d:m,'');
 let month=(st.tx.some(t=>t.d.slice(0,7)===TODAY.slice(0,7))||!latest)?TODAY.slice(0,7):latest.slice(0,7);
@@ -235,7 +243,7 @@ $('bud').addEventListener('change',e=>{const i=e.target.closest('[data-bud]');if
 $('q').oninput=renderList;$('fFilter').onchange=renderList;
 $('fFilter').innerHTML='<option value="">All categories</option>'+['Income',...CATS].map(c=>`<option>${c}</option>`).join('');
 $('prev').onclick=()=>{month=shift(month,-1);resetForm();render()};$('next').onclick=()=>{month=shift(month,1);resetForm();render()};
-$('cur').onchange=()=>{st.cur=$('cur').value;commit()};
+$('cur').onchange=()=>{if(CURS.includes($('cur').value)){st.cur=$('cur').value;commit()}};
 $('clearSample').onclick=()=>{undoState=JSON.stringify(st.tx);st.tx=[];st.sample=false;month=TODAY.slice(0,7);resetForm();commit();toast('Sample data cleared',true)};
 $('wipe').onclick=()=>{$('wipeAsk').hidden=false;$('wipe').hidden=true};
 $('wipeNo').onclick=()=>{$('wipeAsk').hidden=true;$('wipe').hidden=false};
@@ -243,7 +251,7 @@ $('wipeYes').onclick=()=>{undoState=JSON.stringify(st.tx);st.tx=[];st.sample=fal
 $('copy').onclick=async()=>{const rows=[['Date','Description','Category','Amount'],...inM(month).sort((a,b)=>a.d.localeCompare(b.d)).map(t=>[t.d,t.desc,t.cat,t.amt.toFixed(2)])].map(r=>r.map(v=>/[",\n]/.test(v)?`"${String(v).replace(/"/g,'""')}"`:v).join(',')).join('\n');
   try{await navigator.clipboard.writeText(rows);$('msg').textContent='Copied '+mLabel(month)+' to clipboard.'}catch(e){$('msg').textContent='Copy was blocked by the browser.'}};
 $('bak').onclick=()=>{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(st,null,1)],{type:'application/json'}));a.download=`money-backup-${TODAY}.json`;document.body.appendChild(a);a.click();a.remove();$('msg').textContent='Backup downloaded.'};
-$('restore').onchange=async e=>{const f=e.target.files[0];if(!f)return;try{const d=JSON.parse(await f.text());if(!Array.isArray(d.tx)||typeof d.budgets!=='object')throw 0;undoState=JSON.stringify(st.tx);st={rev:st.rev,sample:false,cur:d.cur||'USD',budgets:d.budgets,tx:d.tx.filter(t=>t&&/^\d{4}-\d\d-\d\d$/.test(t.d)&&typeof t.amt==='number').map(t=>({id:String(t.id),d:t.d,desc:String(t.desc),cat:String(t.cat),amt:t.amt}))};commit();$('msg').textContent=`Restored ${st.tx.length} transactions.`}catch(err){$('msg').textContent='That file is not a valid backup.'}e.target.value=''};
+$('restore').onchange=async e=>{const f=e.target.files[0];if(!f)return;try{if(f.size>20e6)throw 0;const d=clean(JSON.parse(await f.text()));if(!d)throw 0;undoState=JSON.stringify(st.tx);d.rev=st.rev;d.sample=false;st=d;commit();$('msg').textContent=`Restored ${st.tx.length} transactions.`}catch(err){$('msg').textContent='That file is not a valid backup.'}e.target.value=''};
 document.addEventListener('keydown',e=>{if((e.ctrlKey||e.metaKey)&&e.key==='z'&&undoState&&!/INPUT|SELECT/.test(document.activeElement.tagName)){e.preventDefault();$('undo').onclick()}});
 const chartRO=new ResizeObserver(drawChart);chartRO.observe($('chart'));
 resetForm();render();

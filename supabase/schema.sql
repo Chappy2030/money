@@ -61,3 +61,21 @@ end $$;
 drop trigger if exists ledgers_touch on public.ledgers;
 create trigger ledgers_touch before insert or update on public.ledgers
   for each row execute function public.ledgers_touch();
+
+-- Bank links made through Plaid. Holds each bank's access token, so it is
+-- locked away from the browser entirely: no grants and no policies for anon or
+-- authenticated. Only the "plaid" edge function (service role) touches it.
+create table if not exists public.plaid_items (
+  item_id      text primary key,
+  user_id      uuid not null references auth.users (id) on delete cascade,
+  access_token text not null,
+  institution  text,
+  cursor       text,
+  last_sync    timestamptz,
+  created_at   timestamptz not null default now()
+);
+create index if not exists plaid_items_user on public.plaid_items (user_id);
+alter table public.plaid_items enable row level security;
+alter table public.plaid_items force row level security;
+revoke all on public.plaid_items from public, anon, authenticated;
+grant select, insert, update, delete on public.plaid_items to service_role;

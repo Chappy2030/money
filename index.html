@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'sha256-9m0uBQiBGVFHEi19jXux4yH8DaQyMqQNt2ZuJVEFZr8=' 'sha256-tLaN2fxq297P3d1nKq79P7dhwCHG2mHmKU1sUk+xwGM='; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob:; connect-src https://ylmqvrefuphrbldrslvi.supabase.co; base-uri 'none'; form-action 'none'; object-src 'none'; upgrade-insecure-requests">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://cdn.plaid.com/link/v2/stable/link-initialize.js 'sha256-9m0uBQiBGVFHEi19jXux4yH8DaQyMqQNt2ZuJVEFZr8=' 'sha256-NdabTWdvzJ8ewoqX/cs+RgfxhjXlMmuffnOPOAGN6FQ='; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob:; connect-src https://ylmqvrefuphrbldrslvi.supabase.co https://*.plaid.com; frame-src https://cdn.plaid.com; base-uri 'none'; form-action 'none'; object-src 'none'; upgrade-insecure-requests">
 <meta name="referrer" content="no-referrer">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Money Thing</title>
@@ -116,6 +116,10 @@ dialog .row2>*{flex:1 1 160px}
 .secret{font:14px ui-monospace,monospace;overflow-wrap:anywhere;background:var(--panel);padding:8px;border-radius:8px}
 .d-msg{min-height:1.3em;margin:0;font-size:14px}
 .d-msg.err{color:var(--pink)}
+.banks{list-style:none;margin:0;padding:0;display:grid;gap:6px}
+.banks li{display:flex;justify-content:space-between;align-items:center;gap:10px;font-size:14px}
+.banks li small{opacity:.7}
+.banks li button{min-height:32px;padding:0 10px}
 .pie-wrap{display:grid;grid-template-columns:minmax(120px,190px) minmax(0,1fr);gap:18px;align-items:center;margin-bottom:32px}
 @media(max-width:400px){.pie-wrap{grid-template-columns:minmax(0,1fr)}.pie-wrap svg{max-width:220px;justify-self:center}}
 .pie-wrap svg{width:100%;height:auto;display:block}
@@ -217,6 +221,13 @@ dialog .row2>*{flex:1 1 160px}
     <p class="d-msg" id="mfaMsg" role="alert"></p>
   </section>
   <section>
+    <b>Bank cards</b>
+    <p class="d-msg">Link a card through Plaid and its purchases are added automatically each time you open Money Thing. Your bank login happens on Plaid, never here.</p>
+    <ul class="banks" id="bankList"></ul>
+    <div class="row2"><button class="btn" id="bankAdd">Connect a card</button><button class="btn ghost" id="bankSync" hidden>Sync now</button></div>
+    <p class="d-msg" id="bankMsg" role="alert"></p>
+  </section>
+  <section>
     <b>Change password</b>
     <div class="row2"><input id="newPass" type="password" autocomplete="new-password" maxlength="72" placeholder="10+ chars, Aa and 1" aria-label="New password"><button class="btn" id="passSave">Save</button></div>
     <p class="d-msg" id="passMsg" role="alert"></p>
@@ -241,7 +252,7 @@ const CURS=['USD','EUR','GBP','CAD','AUD'];
 const clean=d=>{if(!d||typeof d!=='object'||!Array.isArray(d.tx))return null;const b={},bs=d.budgets&&typeof d.budgets==='object'?d.budgets:{};for(const c of CATS){const v=Number(bs[c]);b[c]=isFinite(v)&&v>=0?Math.min(Math.round(v),1e9):0}
   return{rev:Number.isInteger(d.rev)&&d.rev>=0?d.rev:0,sample:d.sample===true,cur:CURS.includes(d.cur)?d.cur:'USD',budgets:b,
     tx:d.tx.filter(t=>t&&typeof t==='object'&&typeof t.d==='string'&&/^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/.test(t.d)&&typeof t.amt==='number'&&isFinite(t.amt)&&t.amt!==0&&Math.abs(t.amt)<1e9).slice(0,50000)
-      .map((t,i)=>({id:String(t.id??'r'+i).slice(0,40),d:t.d,desc:String(t.desc??'').slice(0,80)||'Untitled',cat:t.amt>0?'Income':CATS.includes(t.cat)?t.cat:'Other',amt:Math.round(t.amt*100)/100}))}};
+      .map((t,i)=>({id:String(t.id??'r'+i).slice(0,64),d:t.d,desc:String(t.desc??'').slice(0,80)||'Untitled',cat:t.amt>0?'Income':CATS.includes(t.cat)?t.cat:'Other',amt:Math.round(t.amt*100)/100}))}};
 let st=blank(),month=TODAY.slice(0,7);
 let kind='exp',editing=null,undoState=null,timer=null,toastT=null;
 let sb=null,user=null,remoteRev=0,saving=false,dirty=false,retry=0,recovering=false,busy=false,pendingFactor=null;
@@ -421,6 +432,7 @@ async function enterApp(){
   resetForm();render();$('gate').hidden=true;document.body.classList.remove('locked');setStatus('Synced');
   let old=null;try{old=clean(JSON.parse(localStorage.getItem('mmt-draft')||'null'))}catch(e){}
   if(old&&!old.sample&&old.tx.length)$('importNote').hidden=false;else{try{localStorage.removeItem('mmt-draft')}catch(e){}}
+  bankSync(true);
 }
 $('importYes').onclick=()=>{let old=null;try{old=clean(JSON.parse(localStorage.getItem('mmt-draft')||'null'))}catch(e){}
   if(old){const ids=new Set(st.tx.map(t=>t.id));st.tx=st.tx.concat(old.tx.filter(t=>!ids.has(t.id)));if(remoteRev===0){st.budgets=old.budgets;st.cur=old.cur}commit();toast(`Added ${old.tx.length} transactions to your account`)}
@@ -456,7 +468,7 @@ async function mfaRefresh(){
   $('mfaOn').hidden=on;$('mfaOff').hidden=!on;
 }
 const dmsg=(id,t,err)=>{$(id).textContent=t||'';$(id).classList.toggle('err',!!err)};
-$('acctBtn').onclick=async()=>{if(!user)return;$('aEmail').textContent='Signed in as '+user.email;dmsg('mfaMsg');dmsg('passMsg');$('newPass').value='';$('acct').showModal();await mfaRefresh()};
+$('acctBtn').onclick=async()=>{if(!user)return;$('aEmail').textContent='Signed in as '+user.email;dmsg('mfaMsg');dmsg('passMsg');$('newPass').value='';dmsg('bankMsg');$('bankAdd').disabled=false;$('acct').showModal();plaidCall({action:'list'}).then(r=>bankShow(r.items),e=>{if(e&&e.plaid==='not_configured'){$('bankAdd').disabled=true;dmsg('bankMsg',pErr(e))}});await mfaRefresh()};
 $('acctClose').onclick=async()=>{if(pendingFactor){await sb.auth.mfa.unenroll({factorId:pendingFactor});pendingFactor=null}$('acct').close()};
 $('mfaOn').onclick=async()=>{dmsg('mfaMsg');
   const{data,error}=await sb.auth.mfa.enroll({factorType:'totp',friendlyName:'Money '+Date.now()});if(error)return dmsg('mfaMsg',friendly(error),true);
@@ -474,6 +486,44 @@ $('passSave').onclick=async()=>{const pw=$('newPass').value;if(!pwOk(pw))return 
   const{error}=await sb.auth.updateUser({password:pw});if(error)return dmsg('passMsg',friendly(error),true);$('newPass').value='';dmsg('passMsg','Password changed.')};
 $('outBtn').onclick=async()=>{await flush();await sb.auth.signOut();lockOut()};
 $('outAll').onclick=async()=>{await flush();await sb.auth.signOut({scope:'global'});lockOut()};
+
+/* ---- bank cards through Plaid: keys and bank tokens live only on the server ---- */
+async function plaidCall(body){const{data,error}=await sb.functions.invoke('plaid',{body});
+  if(error){let c='network';try{c=(await error.context.json()).error||c}catch(e){}throw{plaid:c}}return data}
+const pErr=e=>{const c=e&&e.plaid;
+  if(c==='not_configured')return'Bank import is not switched on yet.';
+  if(c==='mfa_required')return'Sign in again with your 2-step code first.';
+  if(c==='unauthorized')return'Your session expired. Sign out and back in.';
+  if(c==='ITEM_LOGIN_REQUIRED')return'Your bank wants you to log in again: remove it and connect it again.';
+  return'Could not reach your bank right now. Try again later.'};
+const ago=t=>{if(!t)return'not synced yet';const m=Math.round((Date.now()-new Date(t))/6e4);return m<1?'synced just now':m<60?`synced ${m} min ago`:m<1440?`synced ${Math.round(m/60)} h ago`:`synced ${Math.round(m/1440)} d ago`};
+function bankShow(items){items=items||[];
+  $('bankList').innerHTML=items.map(i=>`<li><span>${esc(i.institution||'Bank')} <small>${ago(i.last_sync)}</small></span><button class="btn ghost" data-unlink="${esc(i.item_id)}">Remove</button></li>`).join('');
+  $('bankSync').hidden=!items.length}
+async function bankApply(r){if(r&&(r.imported||r.removed)&&!dirty&&!saving){await pull();render()}
+  if(r&&r.items)bankShow(r.items);
+  const n=r&&r.imported||0;return n?`Added ${n} card purchase${n===1?'':'s'}.`:r&&r.pending?'Your bank is still sending transactions. Check back in a few minutes.':'Up to date.'}
+async function bankSync(quiet){
+  try{await flush();if(!quiet)dmsg('bankMsg','Syncing…');const m=await bankApply(await plaidCall({action:'sync'}));
+    if(quiet){if(/^Added/.test(m))toast(m)}else dmsg('bankMsg',m)}
+  catch(e){if(!quiet)dmsg('bankMsg',pErr(e),true)}}
+let plaidJs=null;
+const loadPlaid=()=>plaidJs||(plaidJs=new Promise((ok,no)=>{const s=document.createElement('script');s.src='https://cdn.plaid.com/link/v2/stable/link-initialize.js';s.onload=ok;s.onerror=()=>{plaidJs=null;no({plaid:'network'})};document.head.appendChild(s)}));
+$('bankAdd').onclick=async()=>{const b=$('bankAdd');b.disabled=true;dmsg('bankMsg','Opening Plaid…');
+  try{const[{link_token}]=await Promise.all([plaidCall({action:'link_token'}),loadPlaid()]);
+    $('acct').close();
+    const h=window.Plaid.create({token:link_token,
+      onSuccess:async(public_token,meta)=>{$('acct').showModal();dmsg('bankMsg','Linking and importing…');
+        try{await flush();dmsg('bankMsg',await bankApply(await plaidCall({action:'exchange',public_token,institution:meta&&meta.institution&&meta.institution.name})))}
+        catch(e){dmsg('bankMsg',pErr(e),true)}finally{b.disabled=false;h.destroy()}},
+      onExit:err=>{$('acct').showModal();dmsg('bankMsg',err?pErr({plaid:err.error_code}):'',!!err);b.disabled=false;h.destroy()}});
+    h.open()}
+  catch(e){dmsg('bankMsg',pErr(e),true);b.disabled=false}};
+$('bankSync').onclick=()=>bankSync(false);
+$('bankList').onclick=async e=>{const b=e.target.closest('[data-unlink]');if(!b)return;
+  if(b.dataset.sure!=='1'){b.dataset.sure='1';b.textContent='Tap again';setTimeout(()=>{b.dataset.sure='';b.textContent='Remove'},5000);return}
+  b.disabled=true;try{bankShow((await plaidCall({action:'unlink',item_id:b.dataset.unlink})).items);dmsg('bankMsg','Removed. Purchases already imported stay in your budget.')}
+  catch(e){b.disabled=false;dmsg('bankMsg',pErr(e),true)}};
 
 /* ---- start ---- */
 let cfg={};try{cfg=JSON.parse($('cfg').textContent)}catch(e){}

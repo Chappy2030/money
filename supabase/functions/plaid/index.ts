@@ -1,0 +1,192 @@
+// Money Thing: Plaid bridge (Supabase Edge Function, Deno).
+// Holds the Plaid secret and bank access tokens server-side; the browser only
+// ever sees a short-lived link_token and the resulting transactions.
+//
+// Secrets (Project Settings → Edge Functions → Secrets):
+//   PLAID_CLIENT_ID, PLAID_SECRET, PLAID_ENV ("sandbox" | "production"),
+//   PLAID_REDIRECT_URI (optional, e.g. https://money.chappy.fish/ for OAuth banks)
+import { createClient, type SupabaseClient } from "jsr:@supabase/supabase-js@2";
+
+const ORIGIN = "https://money.chappy.fish";
+const cors = {
+  "Access-Control-Allow-Origin": ORIGIN,
+  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
+  "Access-Control-Allow-Methods": "POST, OPTIONS",
+  "Vary": "Origin",
+};
+const json = (o: unknown, status = 200) =>
+  new Response(JSON.stringify(o), { status, headers: { ...cors, "Content-Type": "application/json" } });
+
+class PlaidError extends Error {
+  constructor(public code: string, msg: string) { super(msg); }
+}
+
+const PLAID_ENV = (Deno.env.get("PLAID_ENV") ?? "sandbox").toLowerCase() === "production" ? "production" : "sandbox";
+async function plaid(path: string, body: Record<string, unknown>) {
+  const r = await fetch(`https://${PLAID_ENV}.plaid.com${path}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ client_id: Deno.env.get("PLAID_CLIENT_ID"), secret: Deno.env.get("PLAID_SECRET"), ...body }),
+  });
+  const j = await r.json();
+  if (!r.ok) throw new PlaidError(j.error_code ?? "PLAID_ERROR", j.error_message ?? "Plaid request failed");
+  return j;
+}
+
+// Plaid personal_finance_category → Money Thing category; null = skip (transfers, card payments).
+function category(t: any): string | null {
+  const p = t.personal_finance_category?.primary ?? "";
+  const d = t.personal_finance_category?.detailed ?? "";
+  if (p === "TRANSFER_IN" || p === "TRANSFER_OUT" || d === "LOAN_PAYMENTS_CREDIT_CARD_PAYMENT") return null;
+  if (p === "INCOME") return "Income";
+  if (d === "FOOD_AND_DRINK_GROCERIES") return "Groceries";
+  if (p === "FOOD_AND_DRINK") return "Dining";
+  if (d === "RENT_AND_UTILITIES_RENT" || p === "HOME_IMPROVEMENT") return "Housing";
+  if (p === "RENT_AND_UTILITIES") return "Utilities";
+  if (p === "TRANSPORTATION" || p === "TRAVEL") return "Transport";
+  if (p === "GENERAL_MERCHANDISE") return "Shopping";
+  if (p === "ENTERTAINMENT") return "Fun";
+  if (p === "MEDICAL" || p === "PERSONAL_CARE") return "Health";
+  return "Other";
+}
+
+function claimsOf(jwt: string): Record<string, unknown> {
+  try {
+    let b = jwt.split(".")[1].replace(/-/g, "+").replace(/_/g, "/");
+    while (b.length % 4) b += "=";
+    return JSON.parse(atob(b));
+  } catch { return {}; }
+}
+
+async function listItems(admin: SupabaseClient, uid: string) {
+  const { data, error } = await admin.from("plaid_items")
+    .select("item_id, institution, last_sync").eq("user_id", uid).order("created_at");
+  if (error) throw error;
+  return data ?? [];
+}
+
+async function syncUser(uid: string, userDb: SupabaseClient, admin: SupabaseClient) {
+  const { data: items, error } = await admin.from("plaid_items").select("item_id, access_token, cursor").eq("user_id", uid);
+  if (error) throw error;
+  const added: any[] = [], removed: string[] = [], cursors: Record<string, string> = {};
+  let pending = false;
+  for (const it of items ?? []) {
+    let cursor: string | undefined = it.cursor ?? undefined, more = true, guard = 0;
+    while (more && guard++ < 40) {
+      const r = await plaid("/transactions/sync", { access_token: it.access_token, cursor, count: 500 });
+      added.push(...r.added, ...r.modified);
+      removed.push(...r.removed.map((x: any) => x.transaction_id));
+      cursor = r.next_cursor; more = r.has_more;
+      if (r.transactions_update_status === "NOT_READY") pending = true;
+    }
+    if (cursor) cursors[it.item_id] = cursor;
+  }
+
+  let imported = 0, dropped = 0;
+  if (added.length || removed.length) {
+    for (let attempt = 0; attempt < 5; attempt++) {
+      // Read and write the ledger AS THE USER, so row security (incl. 2-step) applies.
+      const { data: row, error: re } = await userDb.from("ledgers").select("data, rev").eq("user_id", uid).maybeSingle();
+      if (re) throw re;
+      const data = row?.data && typeof row.data === "object" ? row.data : { cur: "USD", budgets: {}, tx: [] };
+      const tx: any[] = Array.isArray(data.tx) ? data.tx : [];
+      const byId = new Map(tx.map((t) => [t.id, t]));
+      imported = 0; dropped = 0;
+      for (const id of removed) if (byId.delete("p:" + id)) dropped++;
+      for (const t of added) {
+        const id = "p:" + t.transaction_id;
+        if (t.pending) { byId.delete(id); continue; }
+        const cat = category(t);
+        const amt = Math.round(-Number(t.amount) * 100) / 100;
+        if (cat === null || !isFinite(amt) || amt === 0) { byId.delete(id); continue; }
+        const prev = byId.get(id);
+        if (!prev) imported++;
+        byId.set(id, {
+          id, d: String(t.date).slice(0, 10),
+          desc: String(t.merchant_name || t.name || "Card purchase").slice(0, 80),
+          cat: prev?.cat ?? cat, // keep the user's own re-categorisation
+          amt,
+        });
+      }
+      const next = { ...data, tx: [...byId.values()] };
+      const res = row
+        ? await userDb.from("ledgers").update({ data: next, rev: row.rev + 1 }).eq("user_id", uid).eq("rev", row.rev).select("rev")
+        : await userDb.from("ledgers").insert({ user_id: uid, data: next, rev: 1 }).select("rev");
+      if (!res.error && res.data?.length) break;
+      if (res.error && res.error.code !== "23505") throw res.error;
+      if (attempt === 4) throw new Error("ledger busy, try again");
+    }
+  }
+  // Only advance cursors after the ledger is saved, so nothing is ever lost.
+  const now = new Date().toISOString();
+  for (const it of items ?? []) {
+    await admin.from("plaid_items").update({ cursor: cursors[it.item_id] ?? it.cursor, last_sync: now }).eq("item_id", it.item_id).eq("user_id", uid);
+  }
+  return { imported, removed: dropped, pending, items: await listItems(admin, uid) };
+}
+
+Deno.serve(async (req) => {
+  if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
+  if (req.method !== "POST") return json({ error: "method_not_allowed" }, 405);
+
+  const auth = req.headers.get("Authorization") ?? "";
+  const jwt = auth.replace(/^Bearer\s+/i, "");
+  const url = Deno.env.get("SUPABASE_URL")!;
+  const userDb = createClient(url, Deno.env.get("SUPABASE_ANON_KEY")!, {
+    global: { headers: { Authorization: auth } }, auth: { persistSession: false },
+  });
+  const admin = createClient(url, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, { auth: { persistSession: false } });
+
+  const { data: { user }, error: ue } = await userDb.auth.getUser(jwt);
+  if (ue || !user) return json({ error: "unauthorized" }, 401);
+
+  // Same rule as the database: once 2-step is on, only 2-step sessions get in.
+  const { data: f } = await admin.auth.admin.mfa.listFactors({ userId: user.id });
+  const enrolled = (f?.factors ?? []).some((x: any) => x.status === "verified");
+  if (enrolled && claimsOf(jwt).aal !== "aal2") return json({ error: "mfa_required" }, 403);
+
+  if (!Deno.env.get("PLAID_CLIENT_ID") || !Deno.env.get("PLAID_SECRET")) return json({ error: "not_configured" }, 503);
+
+  let body: any;
+  try { body = await req.json(); } catch { return json({ error: "bad_request" }, 400); }
+
+  try {
+    switch (body?.action) {
+      case "link_token": {
+        const redirect = Deno.env.get("PLAID_REDIRECT_URI");
+        const r = await plaid("/link/token/create", {
+          user: { client_user_id: user.id }, client_name: "Money Thing", language: "en",
+          products: ["transactions"], transactions: { days_requested: 90 }, country_codes: ["US"],
+          ...(redirect ? { redirect_uri: redirect } : {}),
+        });
+        return json({ link_token: r.link_token, env: PLAID_ENV });
+      }
+      case "exchange": {
+        if (typeof body.public_token !== "string" || body.public_token.length > 300) return json({ error: "bad_request" }, 400);
+        const r = await plaid("/item/public_token/exchange", { public_token: body.public_token });
+        const institution = typeof body.institution === "string" ? body.institution.slice(0, 80) : null;
+        const { error } = await admin.from("plaid_items").upsert({ item_id: r.item_id, user_id: user.id, access_token: r.access_token, institution });
+        if (error) throw error;
+        return json(await syncUser(user.id, userDb, admin));
+      }
+      case "list":
+        return json({ items: await listItems(admin, user.id), env: PLAID_ENV });
+      case "sync":
+        return json(await syncUser(user.id, userDb, admin));
+      case "unlink": {
+        if (typeof body.item_id !== "string") return json({ error: "bad_request" }, 400);
+        const { data: it } = await admin.from("plaid_items").select("access_token").eq("item_id", body.item_id).eq("user_id", user.id).maybeSingle();
+        if (!it) return json({ error: "not_found" }, 404);
+        try { await plaid("/item/remove", { access_token: it.access_token }); } catch (e) { console.error("item/remove", e); }
+        await admin.from("plaid_items").delete().eq("item_id", body.item_id).eq("user_id", user.id);
+        return json({ items: await listItems(admin, user.id) });
+      }
+      default:
+        return json({ error: "bad_request" }, 400);
+    }
+  } catch (e) {
+    console.error(e);
+    if (e instanceof PlaidError) return json({ error: e.code }, 502);
+    return json({ error: "server_error" }, 500);
+  }
+});

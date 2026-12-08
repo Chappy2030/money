@@ -9,7 +9,9 @@ $hashes = foreach ($m in [regex]::Matches($html, '<script data-k>([\s\S]*?)</scr
 }
 $re = [regex]"script-src [^;]*;"
 if (-not $re.IsMatch($html)) { throw 'No script-src found in the CSP meta tag.' }
-$keepSelf = if ($re.Match($html).Value -match "'self'") { "'self' " } else { '' }
+$cur = $re.Match($html).Value
+$keepSelf = if ($cur -match "'self'") { "'self' " } else { '' }
+$keepSelf += (([regex]::Matches($cur, 'https://[^\s;]+') | ForEach-Object { $_.Value + ' ' }) -join '')
 $html = $re.Replace($html, "script-src $keepSelf$($hashes -join ' ');", 1)
 [IO.File]::WriteAllText($File, $html, (New-Object Text.UTF8Encoding($false)))
 "Updated CSP with $($hashes.Count) script hashes."

@@ -30,22 +30,25 @@ create policy "delete own ledger" on public.ledgers for delete to authenticated 
 -- If an account has turned on 2-step verification, its data is only reachable
 -- from a session that completed the 2-step code (aal2). Enforced by the database,
 -- so skipping the code screen in the browser gets nothing.
+-- Signed-in users can't read auth.mfa_factors, so a definer function in a schema
+-- the API doesn't expose answers "what level does *my* account need?".
+create schema if not exists private;
+revoke all on schema private from public;
+grant usage on schema private to authenticated;
+
+create or replace function private.required_aal() returns text[]
+language sql stable security definer set search_path = '' as $$
+  select case
+    when exists (select 1 from auth.mfa_factors f where f.user_id = auth.uid() and f.status = 'verified')
+    then array['aal2'] else array['aal1', 'aal2'] end
+$$;
+revoke all on function private.required_aal() from public, anon;
+grant execute on function private.required_aal() to authenticated;
+
 create policy "require 2-step when enrolled" on public.ledgers
   as restrictive for all to authenticated
-  using (
-    array[(select auth.jwt() ->> 'aal')] <@ (
-      select case when count(id) > 0 then array['aal2'] else array['aal1', 'aal2'] end
-      from auth.mfa_factors
-      where (select auth.uid()) = user_id and status = 'verified'
-    )
-  )
-  with check (
-    array[(select auth.jwt() ->> 'aal')] <@ (
-      select case when count(id) > 0 then array['aal2'] else array['aal1', 'aal2'] end
-      from auth.mfa_factors
-      where (select auth.uid()) = user_id and status = 'verified'
-    )
-  );
+  using (array[(select auth.jwt() ->> 'aal')] <@ (select private.required_aal()))
+  with check (array[(select auth.jwt() ->> 'aal')] <@ (select private.required_aal()));
 
 -- Server-side timestamp; the client can't fake it.
 create or replace function public.ledgers_touch() returns trigger

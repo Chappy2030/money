@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://cdn.plaid.com/link/v2/stable/link-initialize.js 'sha256-9m0uBQiBGVFHEi19jXux4yH8DaQyMqQNt2ZuJVEFZr8=' 'sha256-7Vg9kyjkk2C8CLH8CVpkaB+MDHprKuDUFvviPgUcXj0='; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob:; connect-src https://ylmqvrefuphrbldrslvi.supabase.co https://*.plaid.com; frame-src https://cdn.plaid.com; base-uri 'none'; form-action 'none'; object-src 'none'; upgrade-insecure-requests">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://cdn.plaid.com/link/v2/stable/link-initialize.js 'sha256-9m0uBQiBGVFHEi19jXux4yH8DaQyMqQNt2ZuJVEFZr8=' 'sha256-SUlLYpV7wzJIYtm8rt6EfVYMnO2vhWFhNzKklnABpQA='; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob:; connect-src https://ylmqvrefuphrbldrslvi.supabase.co https://*.plaid.com; frame-src https://cdn.plaid.com; base-uri 'none'; form-action 'none'; object-src 'none'; upgrade-insecure-requests">
 <meta name="referrer" content="strict-origin">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Money Thing</title>
@@ -302,7 +302,8 @@ dialog .row2>*{flex:1 1 160px}
     <h1 id="gTitle">Money Thing</h1>
     <p class="g-sub" id="gSub">Loading…</p>
     <form id="gForm" novalidate hidden>
-      <label id="lEmail">Email<input id="gEmail" type="email" autocomplete="username" maxlength="254" spellcheck="false"></label>
+      <label id="lUser"><span id="lUserT">Username</span><input id="gUser" type="text" autocomplete="username" autocapitalize="none" maxlength="254" spellcheck="false"></label>
+      <label id="lEmail">Email<input id="gEmail" type="email" autocomplete="email" maxlength="254" spellcheck="false"></label>
       <label id="lPass">Password<input id="gPass" type="password" autocomplete="current-password" maxlength="72"></label>
       <label id="lPass2" hidden>Repeat password<input id="gPass2" type="password" autocomplete="new-password" maxlength="72"></label>
       <label id="lCode" hidden>6-digit code from your authenticator app<input id="gCode" inputmode="numeric" autocomplete="one-time-code" maxlength="6" spellcheck="false"></label>
@@ -318,6 +319,12 @@ dialog .row2>*{flex:1 1 160px}
 <dialog data-k id="acct" aria-labelledby="aTitle">
   <h2 id="aTitle">Account</h2>
   <p class="note" style="margin:0" id="aEmail"></p>
+  <section>
+    <b>Username</b>
+    <p class="d-msg">What you type to sign in, here and on Mail Thing. Letters, numbers, dots, dashes and underscores.</p>
+    <div class="row2"><input id="uName" maxlength="30" autocapitalize="none" spellcheck="false" placeholder="username" aria-label="Username"><button class="btn" id="uSave">Save</button></div>
+    <p class="d-msg" id="uMsg" role="alert"></p>
+  </section>
   <section>
     <b>2-step verification</b>
     <p class="d-msg" id="mfaState"></p>
@@ -512,18 +519,23 @@ function gate(m,msg,err){
   const land=m==='signin'&&!msg&&showLand,was=$('gate').classList.contains('land');$('gate').classList.toggle('land',land);if(was!==land)scrollTo(0,0);
   sh('gHome',['signin','signup','forgot'].includes(m));
   $('gSub').textContent=c[0];$('gBtn').textContent=c[1]||'';sh('gForm',!!c[1]);
-  sh('lEmail',['signin','signup','forgot'].includes(m));sh('lPass',['signin','signup','reset'].includes(m));sh('lPass2',['signup','reset'].includes(m));sh('lCode',m==='mfa');
+  sh('lUser',['signin','signup'].includes(m));$('lUserT').textContent=m==='signin'?'Username or email':'Username';$('gUser').autocomplete=m==='signin'?'username':'off';sh('lEmail',['signup','forgot'].includes(m));sh('lPass',['signin','signup','reset'].includes(m));sh('lPass2',['signup','reset'].includes(m));sh('lCode',m==='mfa');
   $('gPass').autocomplete=m==='signin'?'current-password':'new-password';
   sh('gToSignin',['signup','forgot'].includes(m));sh('gToSignup',m==='signin');sh('gToForgot',m==='signin');sh('gOut',['mfa','reset','error'].includes(m));
   $('gPass').value='';$('gPass2').value='';$('gCode').value='';gmsg(msg,err);
   const f=[...$('gForm').querySelectorAll('label:not([hidden]) input')][0];if(f&&!msg&&!land)setTimeout(()=>f.focus(),0);
 }
 const PWRULE='Use at least 10 characters, including an uppercase letter, a lowercase letter and a number.';
+const UNRULE='Usernames are 3 to 30 letters, numbers, dots, dashes or underscores.',unOk=u=>/^[a-z0-9_.-]{3,30}$/.test(u);
+async function fnCall(body){const{data,error}=await sb.functions.invoke('plaid',{body});
+  if(error){let c='network';try{c=(await error.context.json()).error||c}catch(e){}throw{code:c,status:error.context&&error.context.status}}return data}
 const pwOk=p=>p.length>=10&&/[a-z]/.test(p)&&/[A-Z]/.test(p)&&/\d/.test(p);
 function friendly(e){
   const c=(e&&(e.code||e.error_code))||'',s=e&&e.status;
   if(e instanceof TypeError||/fetch/i.test(e&&e.message||''))return'Cannot reach the server. Check your connection and try again.';
-  if(c==='invalid_credentials')return'Email or password is incorrect.';
+  if(c==='invalid_credentials')return'Username or password is incorrect.';
+  if(c==='username_taken')return'That username is taken. Try another.';
+  if(c==='bad_username')return UNRULE;
   if(c==='email_not_confirmed')return'Confirm your email first: check your inbox for the link.';
   if(s===429||/rate_limit/.test(c))return'Too many attempts. Wait a few minutes and try again.';
   if(c==='weak_password')return PWRULE;
@@ -556,16 +568,22 @@ $('importYes').onclick=()=>{let old=null;try{old=clean(JSON.parse(localStorage.g
 $('importNo').onclick=()=>{try{localStorage.removeItem('mmt-draft')}catch(e){}$('importNote').hidden=true};
 
 $('gForm').addEventListener('submit',async e=>{e.preventDefault();if(busy)return;
-  const email=$('gEmail').value.trim(),pw=$('gPass').value,pw2=$('gPass2').value,code=$('gCode').value.replace(/\s/g,'');
-  if(['signin','signup','forgot'].includes(mode)&&!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email))return gmsg('Enter a valid email address.',true);
+  const uname=$('gUser').value.trim().toLowerCase(),email=$('gEmail').value.trim(),pw=$('gPass').value,pw2=$('gPass2').value,code=$('gCode').value.replace(/\s/g,'');
+  if(mode==='signin'&&!uname)return gmsg('Enter your username or email.',true);
+  if(mode==='signup'&&!unOk(uname))return gmsg(UNRULE,true);
+  if(['signup','forgot'].includes(mode)&&!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email))return gmsg('Enter a valid email address.',true);
   if(mode==='signin'&&!pw)return gmsg('Enter your password.',true);
   if(mode==='signup'||mode==='reset'){if(!pwOk(pw))return gmsg(PWRULE,true);if(pw!==pw2)return gmsg('The two passwords do not match.',true)}
   if(mode==='mfa'&&!/^\d{6}$/.test(code))return gmsg('Enter the 6 digits from your app.',true);
   busy=true;$('gBtn').disabled=true;gmsg('One moment…');
   try{
     if(mode==='error')return await enterApp();
-    if(mode==='signin'){const{error}=await sb.auth.signInWithPassword({email,password:pw});if(error)throw error;gmsg('')}
-    else if(mode==='signup'){const{error}=await sb.auth.signUp({email,password:pw,options:{emailRedirectTo:SITE}});if(error)throw error;gate('signin','Check your email for a confirmation link, then sign in here.');$('gEmail').value=email}
+    if(mode==='signin'){
+      if(uname.includes('@')){const{error}=await sb.auth.signInWithPassword({email:uname,password:pw});if(error)throw error}
+      else{const s=await fnCall({action:'login',username:uname,password:pw});const{error}=await sb.auth.setSession(s);if(error)throw error}
+      gmsg('')}
+    else if(mode==='signup'){const f=await fnCall({action:'username_free',username:uname});if(!f.free)throw{code:'username_taken'};
+      const{error}=await sb.auth.signUp({email,password:pw,options:{emailRedirectTo:SITE,data:{username:uname}}});if(error)throw error;gate('signin','Check your email for a confirmation link, then sign in here with your username.');$('gUser').value=uname}
     else if(mode==='forgot'){const{error}=await sb.auth.resetPasswordForEmail(email,{redirectTo:SITE});if(error&&(error.status===429||/rate_limit/.test(error.code||'')))throw error;gate('signin','If that email has an account, a reset link is on its way. Open it in this browser.')}
     else if(mode==='reset'){const{error}=await sb.auth.updateUser({password:pw});if(error)throw error;recovering=false;const{data}=await sb.auth.getSession();if(data.session)await afterAuth(data.session);else gate('signin','Password changed. Sign in with your new password.')}
     else if(mode==='mfa'){const{data:f}=await sb.auth.mfa.listFactors();const fac=f&&f.totp&&f.totp[0];if(!fac)throw{code:'mfa_missing'};const{error}=await sb.auth.mfa.challengeAndVerify({factorId:fac.id,code});if(error)throw error;await enterApp()}
@@ -574,7 +592,7 @@ $('gForm').addEventListener('submit',async e=>{e.preventDefault();if(busy)return
 const toForm=m=>()=>{showLand=false;gate(m)};
 $('navIn').onclick=$('lgIn').onclick=toForm('signin');$('lgUp').onclick=$('lgUp2').onclick=toForm('signup');
 $('gHome').onclick=()=>{showLand=true;gate('signin')};
-$('gToSignin').onclick=()=>gate('signin');$('gToSignup').onclick=()=>gate('signup');$('gToForgot').onclick=()=>{const v=$('gEmail').value;gate('forgot');$('gEmail').value=v};
+$('gToSignin').onclick=()=>gate('signin');$('gToSignup').onclick=()=>gate('signup');$('gToForgot').onclick=()=>{const v=$('gUser').value;gate('forgot');if(v.includes('@'))$('gEmail').value=v};
 $('gOut').onclick=()=>{recovering=false;sb.auth.signOut().finally(lockOut)};
 
 /* ---- account dialog ---- */
@@ -587,7 +605,7 @@ async function mfaRefresh(){
   $('mfaOn').hidden=on;$('mfaOff').hidden=!on;
 }
 const dmsg=(id,t,err)=>{$(id).textContent=t||'';$(id).classList.toggle('err',!!err)};
-$('acctBtn').onclick=async()=>{if(!user)return;$('aEmail').textContent='Signed in as '+user.email;dmsg('mfaMsg');dmsg('passMsg');$('newPass').value='';dmsg('bankMsg');$('bankAdd').disabled=false;$('acct').showModal();plaidCall({action:'list'}).then(r=>bankShow(r.items),e=>{if(e&&e.plaid==='not_configured'){$('bankAdd').disabled=true;dmsg('bankMsg',pErr(e))}});await mfaRefresh()};
+$('acctBtn').onclick=async()=>{if(!user)return;$('aEmail').textContent='Signed in as '+user.email;dmsg('uMsg');$('uName').value='';fnCall({action:'username'}).then(r=>{$('uName').value=r.username||'';if(!r.username)dmsg('uMsg','Pick a username so you can sign in without your email.')},()=>{});dmsg('mfaMsg');dmsg('passMsg');$('newPass').value='';dmsg('bankMsg');$('bankAdd').disabled=false;$('acct').showModal();plaidCall({action:'list'}).then(r=>bankShow(r.items),e=>{if(e&&e.plaid==='not_configured'){$('bankAdd').disabled=true;dmsg('bankMsg',pErr(e))}});await mfaRefresh()};
 $('acctClose').onclick=async()=>{if(pendingFactor){await sb.auth.mfa.unenroll({factorId:pendingFactor});pendingFactor=null}$('acct').close()};
 $('mfaOn').onclick=async()=>{dmsg('mfaMsg');
   const{data,error}=await sb.auth.mfa.enroll({factorType:'totp',friendlyName:'Money '+Date.now()});if(error)return dmsg('mfaMsg',friendly(error),true);
@@ -603,6 +621,8 @@ $('mfaOff').onclick=async()=>{const b=$('mfaOff');if(b.dataset.sure!=='1'){b.dat
   await sb.auth.refreshSession();await mfaRefresh();dmsg('mfaMsg','2-step verification is off.')};
 $('passSave').onclick=async()=>{const pw=$('newPass').value;if(!pwOk(pw))return dmsg('passMsg',PWRULE,true);
   const{error}=await sb.auth.updateUser({password:pw});if(error)return dmsg('passMsg',friendly(error),true);$('newPass').value='';dmsg('passMsg','Password changed.')};
+$('uSave').onclick=async()=>{const u=$('uName').value.trim().toLowerCase();if(!unOk(u))return dmsg('uMsg',UNRULE,true);
+  try{const r=await fnCall({action:'username_set',username:u});$('uName').value=r.username;dmsg('uMsg','Saved. Sign in with '+r.username+' next time.')}catch(e){dmsg('uMsg',friendly(e),true)}};
 $('outBtn').onclick=async()=>{await flush();await sb.auth.signOut();lockOut()};
 $('outAll').onclick=async()=>{await flush();await sb.auth.signOut({scope:'global'});lockOut()};
 

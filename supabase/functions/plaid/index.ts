@@ -21,12 +21,18 @@ class PlaidError extends Error {
   constructor(public code: string, msg: string) { super(msg); }
 }
 
-const PLAID_ENV = (Deno.env.get("PLAID_ENV") ?? "sandbox").toLowerCase() === "production" ? "production" : "sandbox";
+// Secrets pasted into the dashboard often pick up spaces, newlines or quotes.
+const env = (k: string) => (Deno.env.get(k) ?? "").replace(/^[\s"']+|[\s"']+$/g, "");
+const PLAID_ENV = env("PLAID_ENV").toLowerCase() === "production" ? "production" : "sandbox";
+const CLIENT_ID = env("PLAID_CLIENT_ID"), SECRET = env("PLAID_SECRET");
+// Shape only, never the value: a client_id is 24 hex characters, a secret 30.
+const shape = (s: string) => `${s.length} chars, ${/^[0-9a-f]+$/i.test(s) ? "hex" : "not hex"}`;
+console.log(`plaid keys: client_id ${shape(CLIENT_ID)}; secret ${shape(SECRET)}; env ${PLAID_ENV}`);
 async function plaid(path: string, body: Record<string, unknown>) {
   const r = await fetch(`https://${PLAID_ENV}.plaid.com${path}`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ client_id: Deno.env.get("PLAID_CLIENT_ID"), secret: Deno.env.get("PLAID_SECRET"), ...body }),
+    body: JSON.stringify({ client_id: CLIENT_ID, secret: SECRET, ...body }),
   });
   const j = await r.json();
   if (!r.ok) throw new PlaidError(j.error_code ?? "PLAID_ERROR", j.error_message ?? "Plaid request failed");
@@ -145,7 +151,7 @@ Deno.serve(async (req) => {
   const enrolled = (f?.factors ?? []).some((x: any) => x.status === "verified");
   if (enrolled && claimsOf(jwt).aal !== "aal2") return json({ error: "mfa_required" }, 403);
 
-  if (!Deno.env.get("PLAID_CLIENT_ID") || !Deno.env.get("PLAID_SECRET")) return json({ error: "not_configured" }, 503);
+  if (!CLIENT_ID || !SECRET) return json({ error: "not_configured" }, 503);
 
   let body: any;
   try { body = await req.json(); } catch { return json({ error: "bad_request" }, 400); }

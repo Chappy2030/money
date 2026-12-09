@@ -79,3 +79,20 @@ alter table public.plaid_items enable row level security;
 alter table public.plaid_items force row level security;
 revoke all on public.plaid_items from public, anon, authenticated;
 grant select, insert, update, delete on public.plaid_items to service_role;
+
+-- Usernames (shared with Mail Thing: public.mail_usernames, created by its schema).
+-- A username picked at sign-up rides along in the user's metadata; this claims it
+-- when the account is created. If it was taken in the meantime, the account is
+-- still created without one, and the user can pick another under Account.
+create or replace function private.claim_username() returns trigger
+language plpgsql security definer set search_path = '' as $$
+declare u text := lower(trim(new.raw_user_meta_data->>'username'));
+begin
+  if u ~ '^[a-z0-9_.-]{3,30}$' then
+    insert into public.mail_usernames (user_id, username) values (new.id, u) on conflict do nothing;
+  end if;
+  return new;
+end $$;
+revoke all on function private.claim_username() from public, anon, authenticated;
+drop trigger if exists claim_username on auth.users;
+create trigger claim_username after insert on auth.users for each row execute function private.claim_username();

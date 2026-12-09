@@ -56,6 +56,17 @@ function category(t: any): string | null {
   return "Other";
 }
 
+// Small in-memory rate limit (per function instance).
+const hits = new Map<string, number[]>();
+function tooMany(key: string, max: number, perMs: number) {
+  const now = Date.now(), list = (hits.get(key) ?? []).filter((t) => now - t < perMs);
+  list.push(now); hits.set(key, list);
+  if (hits.size > 2000) for (const [k, v] of hits) if (!v.length || now - v[v.length - 1] > 3_600_000) hits.delete(k);
+  return list.length > max;
+}
+// Usernames live in public.mail_usernames, shared with Mail Thing (same Supabase project).
+const UNAME = /^[a-z0-9_.-]{3,30}$/;
+
 function claimsOf(jwt: string): Record<string, unknown> {
   try {
     let b = jwt.split(".")[1].replace(/-/g, "+").replace(/_/g, "/");
@@ -143,6 +154,34 @@ Deno.serve(async (req) => {
   });
   const admin = createClient(url, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, { auth: { persistSession: false } });
 
+  let body: any;
+  try { body = await req.json(); } catch { return json({ error: "bad_request" }, 400); }
+
+  // Before sign-in: username lookups happen here, so the email never reaches the browser,
+  // and a wrong username gets the same answer as a wrong password.
+  if (body?.action === "login" || body?.action === "username_free") {
+    const ip = (req.headers.get("x-forwarded-for") ?? "").split(",")[0].trim() || "?";
+    const uname = String(body.username ?? "").trim().toLowerCase().slice(0, 60);
+    if (body.action === "username_free") {
+      if (tooMany("f:" + ip, 30, 15 * 60_000)) return json({ error: "rate_limited" }, 429);
+      if (!UNAME.test(uname)) return json({ free: false, bad: true });
+      const { data } = await admin.from("mail_usernames").select("user_id").eq("username", uname).maybeSingle();
+      return json({ free: !data });
+    }
+    if (tooMany("l:" + ip, 15, 15 * 60_000) || tooMany("u:" + uname, 8, 15 * 60_000)) return json({ error: "rate_limited" }, 429);
+    const pw = String(body.password ?? "").slice(0, 200);
+    let email = "";
+    if (UNAME.test(uname)) {
+      const { data: row } = await admin.from("mail_usernames").select("user_id").eq("username", uname).maybeSingle();
+      if (row) { const { data: u } = await admin.auth.admin.getUserById(row.user_id); email = u?.user?.email ?? ""; }
+    }
+    const anon = createClient(url, Deno.env.get("SUPABASE_ANON_KEY")!, { auth: { persistSession: false } });
+    const { data: s, error: se } = await anon.auth.signInWithPassword({ email: email || "nobody@invalid.example", password: pw });
+    if (se?.code === "email_not_confirmed" && email) return json({ error: "email_not_confirmed" }, 401);
+    if (se || !s?.session || !email) return json({ error: "invalid_credentials" }, 401);
+    return json({ access_token: s.session.access_token, refresh_token: s.session.refresh_token });
+  }
+
   const { data: { user }, error: ue } = await userDb.auth.getUser(jwt);
   if (ue || !user) return json({ error: "unauthorized" }, 401);
 
@@ -151,10 +190,20 @@ Deno.serve(async (req) => {
   const enrolled = (f?.factors ?? []).some((x: any) => x.status === "verified");
   if (enrolled && claimsOf(jwt).aal !== "aal2") return json({ error: "mfa_required" }, 403);
 
-  if (!CLIENT_ID || !SECRET) return json({ error: "not_configured" }, 503);
+  if (body?.action === "username") {
+    const { data } = await admin.from("mail_usernames").select("username").eq("user_id", user.id).maybeSingle();
+    return json({ username: data?.username ?? "" });
+  }
+  if (body?.action === "username_set") {
+    if (tooMany("s:" + user.id, 10, 3_600_000)) return json({ error: "rate_limited" }, 429);
+    const u = String(body.username ?? "").trim().toLowerCase();
+    if (!UNAME.test(u)) return json({ error: "bad_username" }, 400);
+    const { error } = await admin.from("mail_usernames").upsert({ user_id: user.id, username: u });
+    if (error) return json({ error: /duplicate|unique/i.test(error.message) ? "username_taken" : "server_error" }, 400);
+    return json({ username: u });
+  }
 
-  let body: any;
-  try { body = await req.json(); } catch { return json({ error: "bad_request" }, 400); }
+  if (!CLIENT_ID || !SECRET) return json({ error: "not_configured" }, 503);
 
   try {
     switch (body?.action) {

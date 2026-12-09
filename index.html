@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://cdn.plaid.com/link/v2/stable/link-initialize.js 'sha256-9m0uBQiBGVFHEi19jXux4yH8DaQyMqQNt2ZuJVEFZr8=' 'sha256-9J2qSVUJzCQIuKyiObLKrhlfHppJp7bJt5mPDUdnGTw='; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob:; connect-src https://ylmqvrefuphrbldrslvi.supabase.co https://*.plaid.com; frame-src https://cdn.plaid.com; base-uri 'none'; form-action 'none'; object-src 'none'; upgrade-insecure-requests">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://cdn.plaid.com/link/v2/stable/link-initialize.js 'sha256-9m0uBQiBGVFHEi19jXux4yH8DaQyMqQNt2ZuJVEFZr8=' 'sha256-7Vg9kyjkk2C8CLH8CVpkaB+MDHprKuDUFvviPgUcXj0='; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob:; connect-src https://ylmqvrefuphrbldrslvi.supabase.co https://*.plaid.com; frame-src https://cdn.plaid.com; base-uri 'none'; form-action 'none'; object-src 'none'; upgrade-insecure-requests">
 <meta name="referrer" content="strict-origin">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Money Thing</title>
@@ -548,7 +548,7 @@ async function enterApp(){
   resetForm();render();$('gate').hidden=true;document.body.classList.remove('locked');setStatus('Synced');
   let old=null;try{old=clean(JSON.parse(localStorage.getItem('mmt-draft')||'null'))}catch(e){}
   if(old&&!old.sample&&old.tx.length)$('importNote').hidden=false;else{try{localStorage.removeItem('mmt-draft')}catch(e){}}
-  bankSync(true);
+  if(plaidBack){const u=plaidBack;plaidBack=null;resumeLink(u)}else bankSync(true);
 }
 $('importYes').onclick=()=>{let old=null;try{old=clean(JSON.parse(localStorage.getItem('mmt-draft')||'null'))}catch(e){}
   if(old){const ids=new Set(st.tx.map(t=>t.id));st.tx=st.tx.concat(old.tx.filter(t=>!ids.has(t.id)));if(remoteRev===0){st.budgets=old.budgets;st.cur=old.cur}commit();toast(`Added ${old.tx.length} transactions to your account`)}
@@ -626,18 +626,28 @@ async function bankSync(quiet){
   try{await flush();if(!quiet)dmsg('bankMsg','Syncing…');const m=await bankApply(await plaidCall({action:'sync'}));
     if(quiet){if(/^Added/.test(m))toast(m)}else dmsg('bankMsg',m)}
   catch(e){if(!quiet)dmsg('bankMsg',pErr(e),true)}}
-let plaidJs=null;
+let plaidJs=null,plaidBack=null;
 const loadPlaid=()=>plaidJs||(plaidJs=new Promise((ok,no)=>{const s=document.createElement('script');s.src='https://cdn.plaid.com/link/v2/stable/link-initialize.js';s.onload=ok;s.onerror=()=>{plaidJs=null;no({plaid:'network'})};document.head.appendChild(s)}));
+// Banks like Chase send you to their own site and back to money.chappy.fish/?oauth_state_id=…;
+// Link is then reopened with the same token to finish. The token is kept in this tab only.
+const LT='mmt-plaid-lt';
+function openLink(token,back){const b=$('bankAdd');b.disabled=true;
+  if($('acct').open)$('acct').close();
+  const done=()=>{b.disabled=false;try{sessionStorage.removeItem(LT)}catch(e){}h.destroy()};
+  const h=window.Plaid.create({token,...(back?{receivedRedirectUri:back}:{}),
+    onSuccess:async(public_token,meta)=>{$('acct').showModal();dmsg('bankMsg','Linking and importing…');
+      try{await flush();dmsg('bankMsg',await bankApply(await plaidCall({action:'exchange',public_token,institution:meta&&meta.institution&&meta.institution.name})))}
+      catch(e){dmsg('bankMsg',pErr(e),true)}finally{done()}},
+    onExit:err=>{$('acct').showModal();dmsg('bankMsg',err?pErr({plaid:err.error_code}):'',!!err);done()}});
+  h.open()}
 $('bankAdd').onclick=async()=>{const b=$('bankAdd');b.disabled=true;dmsg('bankMsg','Opening Plaid…');
   try{const[{link_token}]=await Promise.all([plaidCall({action:'link_token'}),loadPlaid()]);
-    $('acct').close();
-    const h=window.Plaid.create({token:link_token,
-      onSuccess:async(public_token,meta)=>{$('acct').showModal();dmsg('bankMsg','Linking and importing…');
-        try{await flush();dmsg('bankMsg',await bankApply(await plaidCall({action:'exchange',public_token,institution:meta&&meta.institution&&meta.institution.name})))}
-        catch(e){dmsg('bankMsg',pErr(e),true)}finally{b.disabled=false;h.destroy()}},
-      onExit:err=>{$('acct').showModal();dmsg('bankMsg',err?pErr({plaid:err.error_code}):'',!!err);b.disabled=false;h.destroy()}});
-    h.open()}
+    try{sessionStorage.setItem(LT,link_token)}catch(e){}
+    openLink(link_token)}
   catch(e){dmsg('bankMsg',pErr(e),true);b.disabled=false}};
+async function resumeLink(back){let t=null;try{t=sessionStorage.getItem(LT)}catch(e){}
+  if(!t)return bankSync(true);
+  try{await loadPlaid();openLink(t,back)}catch(e){$('acct').showModal();dmsg('bankMsg',pErr(e),true)}}
 $('bankSync').onclick=()=>bankSync(false);
 $('bankList').onclick=async e=>{const b=e.target.closest('[data-unlink]');if(!b)return;
   if(b.dataset.sure!=='1'){b.dataset.sure='1';b.textContent='Tap again';setTimeout(()=>{b.dataset.sure='';b.textContent='Remove'},5000);return}
@@ -648,6 +658,7 @@ $('bankList').onclick=async e=>{const b=e.target.closest('[data-unlink]');if(!b)
 let cfg={};try{cfg=JSON.parse($('cfg').textContent)}catch(e){}
 const qs=new URLSearchParams(location.search+'&'+location.hash.slice(1));
 const linkErr=qs.get('error_description')||qs.get('error');
+if(qs.get('oauth_state_id')){plaidBack=location.href;history.replaceState(null,'',SITE)}
 if(linkErr)history.replaceState(null,'',SITE);
 if(!window.supabase||!/^https:\/\/[a-z0-9]{20}\.supabase\.co$/.test(cfg.url||'')||!cfg.key)gate('setup');
 else{

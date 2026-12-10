@@ -9,7 +9,7 @@ import { createClient, type SupabaseClient } from "jsr:@supabase/supabase-js@2";
 
 const ORIGIN = "https://money.chappy.fish";
 // Other chappy.fish apps that share this login (they only use the username actions).
-const ORIGINS = [ORIGIN, "https://people.chappy.fish"];
+const ORIGINS = [ORIGIN, "https://people.chappy.fish", "https://plan.chappy.fish"];
 const cors = {
   "Access-Control-Allow-Origin": ORIGIN,
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",

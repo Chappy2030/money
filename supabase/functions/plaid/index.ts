@@ -8,6 +8,8 @@
 import { createClient, type SupabaseClient } from "jsr:@supabase/supabase-js@2";
 
 const ORIGIN = "https://money.chappy.fish";
+// Other chappy.fish apps that share this login (they only use the username actions).
+const ORIGINS = [ORIGIN, "https://people.chappy.fish"];
 const cors = {
   "Access-Control-Allow-Origin": ORIGIN,
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
@@ -143,6 +145,13 @@ async function syncUser(uid: string, userDb: SupabaseClient, admin: SupabaseClie
 }
 
 Deno.serve(async (req) => {
+  const res = await handle(req);
+  const o = req.headers.get("Origin") ?? "";
+  if (ORIGINS.includes(o)) res.headers.set("Access-Control-Allow-Origin", o);
+  return res;
+});
+
+async function handle(req: Request): Promise<Response> {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
   if (req.method !== "POST") return json({ error: "method_not_allowed" }, 405);
 
@@ -244,4 +253,4 @@ Deno.serve(async (req) => {
     if (e instanceof PlaidError) return json({ error: e.code }, 502);
     return json({ error: "server_error" }, 500);
   }
-});
+}

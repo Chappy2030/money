@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://cdn.plaid.com/link/v2/stable/link-initialize.js 'sha256-9m0uBQiBGVFHEi19jXux4yH8DaQyMqQNt2ZuJVEFZr8=' 'sha256-SUlLYpV7wzJIYtm8rt6EfVYMnO2vhWFhNzKklnABpQA='; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob:; connect-src https://ylmqvrefuphrbldrslvi.supabase.co https://*.plaid.com; frame-src https://cdn.plaid.com; base-uri 'none'; form-action 'none'; object-src 'none'; upgrade-insecure-requests">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://cdn.plaid.com/link/v2/stable/link-initialize.js 'sha256-9m0uBQiBGVFHEi19jXux4yH8DaQyMqQNt2ZuJVEFZr8=' 'sha256-XoqjepMZ+6/QsTfDsIOXHQqfFtWayhOcezdF9/kBWFg='; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob:; connect-src https://ylmqvrefuphrbldrslvi.supabase.co https://*.plaid.com; frame-src https://cdn.plaid.com; base-uri 'none'; form-action 'none'; object-src 'none'; upgrade-insecure-requests">
 <meta name="referrer" content="strict-origin">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Money Thing</title>
@@ -307,10 +307,11 @@ dialog .row2>*{flex:1 1 160px}
       <label id="lPass">Password<input id="gPass" type="password" autocomplete="current-password" maxlength="72"></label>
       <label id="lPass2" hidden>Repeat password<input id="gPass2" type="password" autocomplete="new-password" maxlength="72"></label>
       <label id="lCode" hidden>6-digit code from your authenticator app<input id="gCode" inputmode="numeric" autocomplete="one-time-code" maxlength="6" spellcheck="false"></label>
+      <label id="lBackup" hidden>Backup code<input id="gBackup" autocomplete="off" autocapitalize="none" maxlength="20" spellcheck="false" placeholder="xxxxx-xxxxx"></label>
       <button class="btn" id="gBtn">Sign in</button>
     </form>
     <p class="g-msg" id="gMsg" role="alert"></p>
-    <div class="g-links"><button type="button" id="gToSignin" hidden>Back to sign in</button><button type="button" id="gToSignup">Create an account</button><button type="button" id="gToForgot">Forgot password?</button><button type="button" id="gOut" hidden>Sign out</button><button type="button" id="gHome" hidden>← Back</button></div>
+    <div class="g-links"><button type="button" id="gToSignin" hidden>Back to sign in</button><button type="button" id="gToSignup">Create an account</button><button type="button" id="gToForgot">Forgot password?</button><button type="button" id="gToBackup" hidden>Lost your phone? Use a backup code</button><button type="button" id="gToMfa" hidden>Use the authenticator app instead</button><button type="button" id="gOut" hidden>Sign out</button><button type="button" id="gHome" hidden>← Back</button></div>
     <p class="g-fine">Your budget is stored in your account and synced to every device you sign in on. Passwords need at least 10 characters, with an uppercase letter, a lowercase letter and a number.</p>
   </div>
   </div>
@@ -335,6 +336,11 @@ dialog .row2>*{flex:1 1 160px}
       <span class="secret" id="mfaSecret"></span>
       <div class="row2"><input id="mfaCode" inputmode="numeric" maxlength="6" autocomplete="one-time-code" aria-label="6-digit code"><button class="btn" id="mfaVerify">Confirm code</button></div>
       <button class="btn ghost" id="mfaCancel">Cancel</button>
+    </div>
+    <div id="bkBox" class="stackv" hidden>
+      <span class="d-msg" id="bkState"></span>
+      <pre class="secret" id="bkCodes" hidden></pre>
+      <button class="btn ghost" id="bkNew">Make new backup codes</button>
     </div>
     <button class="btn ghost" id="mfaOff" hidden>Turn off 2-step verification</button>
     <p class="d-msg" id="mfaMsg" role="alert"></p>
@@ -511,7 +517,8 @@ resetForm();render();
 const SITE=location.origin+location.pathname;
 const MODES={loading:['Loading…'],setup:['This site is not connected to its account service yet.'],error:['Could not load your budget. Check your connection.','Try again'],
   signin:['Sign in to see your budget.','Sign in'],signup:['Create your account.','Create account'],forgot:['We will email you a link to reset your password.','Send reset link'],
-  reset:['Choose a new password.','Save new password'],mfa:['Enter the 6-digit code from your authenticator app.','Verify']};
+  reset:['Choose a new password.','Save new password'],mfa:['Enter the 6-digit code from your authenticator app.','Verify'],
+  backup:['Enter one of your backup codes. It signs you in and turns 2-step off, so you can set it up on your new phone.','Use backup code']};
 let mode='',showLand=true;
 function gmsg(t,err){$('gMsg').textContent=t||'';$('gMsg').classList.toggle('err',!!err)}
 function gate(m,msg,err){
@@ -519,9 +526,9 @@ function gate(m,msg,err){
   const land=m==='signin'&&!msg&&showLand,was=$('gate').classList.contains('land');$('gate').classList.toggle('land',land);if(was!==land)scrollTo(0,0);
   sh('gHome',['signin','signup','forgot'].includes(m));
   $('gSub').textContent=c[0];$('gBtn').textContent=c[1]||'';sh('gForm',!!c[1]);
-  sh('lUser',['signin','signup'].includes(m));$('lUserT').textContent=m==='signin'?'Username or email':'Username';$('gUser').autocomplete=m==='signin'?'username':'off';sh('lEmail',['signup','forgot'].includes(m));sh('lPass',['signin','signup','reset'].includes(m));sh('lPass2',['signup','reset'].includes(m));sh('lCode',m==='mfa');
+  sh('lUser',['signin','signup'].includes(m));$('lUserT').textContent=m==='signin'?'Username or email':'Username';$('gUser').autocomplete=m==='signin'?'username':'off';sh('lEmail',['signup','forgot'].includes(m));sh('lPass',['signin','signup','reset'].includes(m));sh('lPass2',['signup','reset'].includes(m));sh('lCode',m==='mfa');sh('lBackup',m==='backup');sh('gToBackup',m==='mfa');sh('gToMfa',m==='backup');$('gBackup').value='';
   $('gPass').autocomplete=m==='signin'?'current-password':'new-password';
-  sh('gToSignin',['signup','forgot'].includes(m));sh('gToSignup',m==='signin');sh('gToForgot',m==='signin');sh('gOut',['mfa','reset','error'].includes(m));
+  sh('gToSignin',['signup','forgot'].includes(m));sh('gToSignup',m==='signin');sh('gToForgot',m==='signin');sh('gOut',['mfa','backup','reset','error'].includes(m));
   $('gPass').value='';$('gPass2').value='';$('gCode').value='';gmsg(msg,err);
   const f=[...$('gForm').querySelectorAll('label:not([hidden]) input')][0];if(f&&!msg&&!land)setTimeout(()=>f.focus(),0);
 }
@@ -536,6 +543,7 @@ function friendly(e){
   if(c==='invalid_credentials')return'Username or password is incorrect.';
   if(c==='username_taken')return'That username is taken. Try another.';
   if(c==='bad_username')return UNRULE;
+  if(c==='bad_code')return'That backup code did not work. Each code works only once.';
   if(c==='email_not_confirmed')return'Confirm your email first: check your inbox for the link.';
   if(s===429||/rate_limit/.test(c))return'Too many attempts. Wait a few minutes and try again.';
   if(c==='weak_password')return PWRULE;
@@ -575,6 +583,8 @@ $('gForm').addEventListener('submit',async e=>{e.preventDefault();if(busy)return
   if(mode==='signin'&&!pw)return gmsg('Enter your password.',true);
   if(mode==='signup'||mode==='reset'){if(!pwOk(pw))return gmsg(PWRULE,true);if(pw!==pw2)return gmsg('The two passwords do not match.',true)}
   if(mode==='mfa'&&!/^\d{6}$/.test(code))return gmsg('Enter the 6 digits from your app.',true);
+  const bcode=$('gBackup').value.toLowerCase().replace(/[^a-z0-9]/g,'');
+  if(mode==='backup'&&bcode.length!==10)return gmsg('Backup codes are 10 letters and numbers, like abcde-fgh23.',true);
   busy=true;$('gBtn').disabled=true;gmsg('One moment…');
   try{
     if(mode==='error')return await enterApp();
@@ -586,6 +596,7 @@ $('gForm').addEventListener('submit',async e=>{e.preventDefault();if(busy)return
       const{error}=await sb.auth.signUp({email,password:pw,options:{emailRedirectTo:SITE,data:{username:uname}}});if(error)throw error;gate('signin','Check your email for a confirmation link, then sign in here with your username.');$('gUser').value=uname}
     else if(mode==='forgot'){const{error}=await sb.auth.resetPasswordForEmail(email,{redirectTo:SITE});if(error&&(error.status===429||/rate_limit/.test(error.code||'')))throw error;gate('signin','If that email has an account, a reset link is on its way. Open it in this browser.')}
     else if(mode==='reset'){const{error}=await sb.auth.updateUser({password:pw});if(error)throw error;recovering=false;const{data}=await sb.auth.getSession();if(data.session)await afterAuth(data.session);else gate('signin','Password changed. Sign in with your new password.')}
+    else if(mode==='backup'){await fnCall({action:'backup_code_use',code:bcode});await sb.auth.refreshSession();await enterApp();toast('Backup code used. 2-step is now off: turn it on again under Account.')}
     else if(mode==='mfa'){const{data:f}=await sb.auth.mfa.listFactors();const fac=f&&f.totp&&f.totp[0];if(!fac)throw{code:'mfa_missing'};const{error}=await sb.auth.mfa.challengeAndVerify({factorId:fac.id,code});if(error)throw error;await enterApp()}
   }catch(err){gmsg(friendly(err),true)}finally{busy=false;$('gBtn').disabled=false}
 });
@@ -593,6 +604,7 @@ const toForm=m=>()=>{showLand=false;gate(m)};
 $('navIn').onclick=$('lgIn').onclick=toForm('signin');$('lgUp').onclick=$('lgUp2').onclick=toForm('signup');
 $('gHome').onclick=()=>{showLand=true;gate('signin')};
 $('gToSignin').onclick=()=>gate('signin');$('gToSignup').onclick=()=>gate('signup');$('gToForgot').onclick=()=>{const v=$('gUser').value;gate('forgot');if(v.includes('@'))$('gEmail').value=v};
+$('gToBackup').onclick=()=>gate('backup');$('gToMfa').onclick=()=>gate('mfa');
 $('gOut').onclick=()=>{recovering=false;sb.auth.signOut().finally(lockOut)};
 
 /* ---- account dialog ---- */
@@ -602,8 +614,13 @@ async function mfaRefresh(){
   for(const f of (data.all||[]))if(f.status==='unverified')await sb.auth.mfa.unenroll({factorId:f.id});
   const on=!!(data.totp&&data.totp.length);
   $('mfaState').textContent=on?'On. Signing in needs a code from your authenticator app.':'Off. Turn it on so a stolen password is not enough to get in.';
-  $('mfaOn').hidden=on;$('mfaOff').hidden=!on;
+  $('mfaOn').hidden=on;$('mfaOff').hidden=!on;$('bkBox').hidden=!on;$('bkCodes').hidden=true;$('bkState').textContent='';
+  try{const r=await fnCall({action:'backup_codes'});if(on)$('bkState').textContent=r.left?`Backup codes: ${r.left} left. Use one if you lose your phone.`:'No backup codes yet. Make some in case you lose your phone.'}catch(e){}
 }
+async function bkMake(){const b=$('bkNew');b.disabled=true;
+  try{const r=await fnCall({action:'backup_codes_new'});$('bkCodes').textContent=r.codes.join('\n');$('bkCodes').hidden=false;
+    $('bkState').textContent='Save these somewhere safe (not on your phone). Each works once. Any older codes have stopped working.'}
+  catch(e){dmsg('mfaMsg',friendly(e),true)}finally{b.disabled=false}}
 const dmsg=(id,t,err)=>{$(id).textContent=t||'';$(id).classList.toggle('err',!!err)};
 $('acctBtn').onclick=async()=>{if(!user)return;$('aEmail').textContent='Signed in as '+user.email;dmsg('uMsg');$('uName').value='';fnCall({action:'username'}).then(r=>{$('uName').value=r.username||'';if(!r.username)dmsg('uMsg','Pick a username so you can sign in without your email.')},()=>{});dmsg('mfaMsg');dmsg('passMsg');$('newPass').value='';dmsg('bankMsg');$('bankAdd').disabled=false;$('acct').showModal();plaidCall({action:'list'}).then(r=>bankShow(r.items),e=>{if(e&&e.plaid==='not_configured'){$('bankAdd').disabled=true;dmsg('bankMsg',pErr(e))}});await mfaRefresh()};
 $('acctClose').onclick=async()=>{if(pendingFactor){await sb.auth.mfa.unenroll({factorId:pendingFactor});pendingFactor=null}$('acct').close()};
@@ -614,7 +631,8 @@ $('mfaOn').onclick=async()=>{dmsg('mfaMsg');
   $('mfaSecret').textContent='Or type this key into the app: '+data.totp.secret;$('mfaCode').value='';$('mfaOn').hidden=true;$('mfaSetup').hidden=false;$('mfaCode').focus()};
 $('mfaVerify').onclick=async()=>{const code=$('mfaCode').value.replace(/\s/g,'');if(!/^\d{6}$/.test(code))return dmsg('mfaMsg','Enter the 6 digits from your app.',true);
   const{error}=await sb.auth.mfa.challengeAndVerify({factorId:pendingFactor,code});if(error)return dmsg('mfaMsg',friendly(error),true);
-  pendingFactor=null;await mfaRefresh();dmsg('mfaMsg','2-step verification is on.')};
+  pendingFactor=null;await mfaRefresh();dmsg('mfaMsg','2-step verification is on.');await bkMake()};
+$('bkNew').onclick=bkMake;
 $('mfaCancel').onclick=async()=>{if(pendingFactor){await sb.auth.mfa.unenroll({factorId:pendingFactor});pendingFactor=null}await mfaRefresh()};
 $('mfaOff').onclick=async()=>{const b=$('mfaOff');if(b.dataset.sure!=='1'){b.dataset.sure='1';b.textContent='Tap again to turn it off';setTimeout(()=>{b.dataset.sure='';b.textContent='Turn off 2-step verification'},5000);return}
   b.dataset.sure='';const{data}=await sb.auth.mfa.listFactors();for(const f of (data&&data.totp||[])){const{error}=await sb.auth.mfa.unenroll({factorId:f.id});if(error)return dmsg('mfaMsg',friendly(error),true)}

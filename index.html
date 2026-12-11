@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://cdn.plaid.com/link/v2/stable/link-initialize.js 'sha256-9m0uBQiBGVFHEi19jXux4yH8DaQyMqQNt2ZuJVEFZr8=' 'sha256-XoqjepMZ+6/QsTfDsIOXHQqfFtWayhOcezdF9/kBWFg='; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob:; connect-src https://ylmqvrefuphrbldrslvi.supabase.co https://*.plaid.com; frame-src https://cdn.plaid.com; base-uri 'none'; form-action 'none'; object-src 'none'; upgrade-insecure-requests">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://cdn.plaid.com/link/v2/stable/link-initialize.js 'sha256-9m0uBQiBGVFHEi19jXux4yH8DaQyMqQNt2ZuJVEFZr8=' 'sha256-GMNEuUM+A2VByQAjq3jYCDnWWVTR9dyq2bIZmkB023U='; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob:; connect-src https://ylmqvrefuphrbldrslvi.supabase.co https://*.plaid.com; frame-src https://cdn.plaid.com; base-uri 'none'; form-action 'none'; object-src 'none'; upgrade-insecure-requests">
 <meta name="referrer" content="strict-origin">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Money Thing</title>
@@ -553,9 +553,19 @@ function friendly(e){
   if(c==='signup_disabled')return'New accounts are turned off for this site.';
   return'Something went wrong. Please try again.';
 }
-function lockOut(){showLand=true;user=null;st=blank();remoteRev=0;dirty=false;clearTimeout(timer);timer=null;undoState=null;$('toast').hidden=true;$('importNote').hidden=true;if($('acct').open)$('acct').close();render();gate('signin')}
+/* Stay signed in for one day from sign-in (reloads and closed tabs included), then sign in again. */
+const DAY=864e5,SINCE='mmt-since';
+const since=()=>{try{return+localStorage.getItem(SINCE)||0}catch(e){return 0}};
+const stamp=v=>{try{v?localStorage.setItem(SINCE,String(v)):localStorage.removeItem(SINCE)}catch(e){}};
+async function dayOver(){const s=since();if(!s){stamp(Date.now());return false}if(Date.now()-s<DAY)return false;
+  if(dirty)await flush().catch(()=>{});lockOut();gate('signin','You were signed out after a day. Sign in again.');
+  await sb.auth.signOut({scope:'local'}).catch(()=>{});return true}
+setInterval(()=>{if(user)dayOver()},6e4);
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&user)dayOver()});
+function lockOut(){stamp(0);showLand=true;user=null;st=blank();remoteRev=0;dirty=false;clearTimeout(timer);timer=null;undoState=null;$('toast').hidden=true;$('importNote').hidden=true;if($('acct').open)$('acct').close();render();gate('signin')}
 async function afterAuth(session){
   user=session.user;
+  if(await dayOver())return;
   const{data:a}=await sb.auth.mfa.getAuthenticatorAssuranceLevel();
   if(a&&a.nextLevel==='aal2'&&a.currentLevel!=='aal2')return gate('mfa');
   await enterApp();
@@ -588,7 +598,7 @@ $('gForm').addEventListener('submit',async e=>{e.preventDefault();if(busy)return
   busy=true;$('gBtn').disabled=true;gmsg('One moment…');
   try{
     if(mode==='error')return await enterApp();
-    if(mode==='signin'){
+    if(mode==='signin'){stamp(0);
       if(uname.includes('@')){const{error}=await sb.auth.signInWithPassword({email:uname,password:pw});if(error)throw error}
       else{const s=await fnCall({action:'login',username:uname,password:pw});const{error}=await sb.auth.setSession(s);if(error)throw error}
       gmsg('')}
@@ -703,7 +713,7 @@ else{
   gate('loading');
   sb=window.supabase.createClient(cfg.url,cfg.key,{auth:{flowType:'pkce',persistSession:true,autoRefreshToken:true,detectSessionInUrl:true,storageKey:'mmt-auth'}});
   sb.auth.onAuthStateChange((ev,session)=>{setTimeout(()=>{
-    if(ev==='PASSWORD_RECOVERY'){recovering=true;user=session&&session.user;gate('reset');return}
+    if(ev==='PASSWORD_RECOVERY'){stamp(Date.now());recovering=true;user=session&&session.user;gate('reset');return}
     if(ev==='SIGNED_OUT'){if(user||mode!=='signin')lockOut();return}
     if((ev==='INITIAL_SESSION'||ev==='SIGNED_IN')&&!recovering){
       if(session){if(!user||user.id!==session.user.id)afterAuth(session).catch(e=>gate('error',friendly(e),true))}

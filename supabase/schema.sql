@@ -96,3 +96,15 @@ end $$;
 revoke all on function private.claim_username() from public, anon, authenticated;
 drop trigger if exists claim_username on auth.users;
 create trigger claim_username after insert on auth.users for each row execute function private.claim_username();
+
+-- 2-step backup codes. Only SHA-256 hashes are stored; only the plaid edge function reads them.
+create table if not exists public.mfa_backup_codes (
+  user_id   uuid not null references auth.users (id) on delete cascade,
+  code_hash text not null,
+  used_at   timestamptz,
+  primary key (user_id, code_hash)
+);
+alter table public.mfa_backup_codes enable row level security;
+alter table public.mfa_backup_codes force row level security;
+revoke all on public.mfa_backup_codes from public, anon, authenticated;
+grant select, insert, update, delete on public.mfa_backup_codes to service_role;

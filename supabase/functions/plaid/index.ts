@@ -69,6 +69,19 @@ function tooMany(key: string, max: number, perMs: number) {
 // Usernames live in public.mail_usernames, shared with Mail Thing (same Supabase project).
 const UNAME = /^[a-z0-9_.-]{3,30}$/;
 
+// 2-step backup codes: 10 random one-time codes, stored only as SHA-256 hashes.
+const CODE_ABC = "abcdefghjkmnpqrstuvwxyz23456789"; // no 0/o, 1/l/i
+const normCode = (c: unknown) => String(c ?? "").toLowerCase().replace(/[^a-z0-9]/g, "").slice(0, 20);
+async function hashCode(uid: string, code: string) {
+  const d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(uid + ":" + code));
+  return [...new Uint8Array(d)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+function newCode() {
+  const r = crypto.getRandomValues(new Uint8Array(10));
+  const c = [...r].map((b) => CODE_ABC[b % CODE_ABC.length]).join(""); // 31 letters: tiny bias, ~49 bits
+  return c.slice(0, 5) + "-" + c.slice(5);
+}
+
 function claimsOf(jwt: string): Record<string, unknown> {
   try {
     let b = jwt.split(".")[1].replace(/-/g, "+").replace(/_/g, "/");
@@ -197,7 +210,44 @@ async function handle(req: Request): Promise<Response> {
   // Same rule as the database: once 2-step is on, only 2-step sessions get in.
   const { data: f } = await admin.auth.admin.mfa.listFactors({ userId: user.id });
   const enrolled = (f?.factors ?? []).some((x: any) => x.status === "verified");
+
+  // Lost the authenticator: a backup code (with the password already given) turns 2-step off,
+  // so the user can get in and set it up again. Works from a password-only session.
+  if (body?.action === "backup_code_use") {
+    if (tooMany("b:" + user.id, 5, 15 * 60_000)) return json({ error: "rate_limited" }, 429);
+    const code = normCode(body.code);
+    if (!enrolled || code.length !== 10) return json({ error: "bad_code" }, 400);
+    const h = await hashCode(user.id, code);
+    const { data: hit } = await admin.from("mfa_backup_codes").update({ used_at: new Date().toISOString() })
+      .eq("user_id", user.id).eq("code_hash", h).is("used_at", null).select("code_hash");
+    if (!hit?.length) return json({ error: "bad_code" }, 400);
+    for (const x of f?.factors ?? []) {
+      const { error } = await admin.auth.admin.mfa.deleteFactor({ id: x.id, userId: user.id });
+      if (error) { console.error("deleteFactor", error); return json({ error: "server_error" }, 500); }
+    }
+    await admin.from("mfa_backup_codes").delete().eq("user_id", user.id);
+    return json({ ok: true });
+  }
+
   if (enrolled && claimsOf(jwt).aal !== "aal2") return json({ error: "mfa_required" }, 403);
+
+  if (body?.action === "backup_codes") {
+    // 2-step is off: old codes must not come back to life if it is turned on again.
+    if (!enrolled) { await admin.from("mfa_backup_codes").delete().eq("user_id", user.id); return json({ left: 0, enrolled }); }
+    const { count } = await admin.from("mfa_backup_codes").select("code_hash", { count: "exact", head: true })
+      .eq("user_id", user.id).is("used_at", null);
+    return json({ left: enrolled ? count ?? 0 : 0, enrolled });
+  }
+  if (body?.action === "backup_codes_new") {
+    if (!enrolled) return json({ error: "mfa_off" }, 400);
+    if (tooMany("n:" + user.id, 10, 3_600_000)) return json({ error: "rate_limited" }, 429);
+    const codes = Array.from({ length: 10 }, newCode);
+    const rows = await Promise.all(codes.map(async (c) => ({ user_id: user.id, code_hash: await hashCode(user.id, normCode(c)) })));
+    const { error: de } = await admin.from("mfa_backup_codes").delete().eq("user_id", user.id);
+    const { error: ie } = de ? { error: de } : await admin.from("mfa_backup_codes").insert(rows);
+    if (ie) { console.error(ie); return json({ error: "server_error" }, 500); }
+    return json({ codes });
+  }
 
   if (body?.action === "username") {
     const { data } = await admin.from("mail_usernames").select("username").eq("user_id", user.id).maybeSingle();

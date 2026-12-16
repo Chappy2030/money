@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://cdn.plaid.com/link/v2/stable/link-initialize.js 'sha256-9m0uBQiBGVFHEi19jXux4yH8DaQyMqQNt2ZuJVEFZr8=' 'sha256-GMNEuUM+A2VByQAjq3jYCDnWWVTR9dyq2bIZmkB023U='; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob:; connect-src https://ylmqvrefuphrbldrslvi.supabase.co https://*.plaid.com; frame-src https://cdn.plaid.com; base-uri 'none'; form-action 'none'; object-src 'none'; upgrade-insecure-requests">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://cdn.plaid.com/link/v2/stable/link-initialize.js 'sha256-9m0uBQiBGVFHEi19jXux4yH8DaQyMqQNt2ZuJVEFZr8=' 'sha256-QQ79tXzMo4ggurBJudmeB6U3wknGyMUuLqFDFhnEoRc='; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob:; connect-src https://ylmqvrefuphrbldrslvi.supabase.co https://*.plaid.com; frame-src https://cdn.plaid.com; base-uri 'none'; form-action 'none'; object-src 'none'; upgrade-insecure-requests">
 <meta name="referrer" content="strict-origin">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Money Thing</title>
@@ -365,6 +365,7 @@ dialog .row2>*{flex:1 1 160px}
 
 <script data-k type="application/json" id="cfg">{"url":"https://ylmqvrefuphrbldrslvi.supabase.co","key":"sb_publishable_1vrWWfnBt5fKZrKxgurGUQ_jmiFSnhI"}</script>
 <script src="vendor/supabase-2.119.2.js" integrity="sha384-A97u3Qnt9GZHURO9YJZRe7VQgGUeFzcv6I1oIGnUTxQrCxnpQMwR0/G8F2zt9abZ"></script>
+<script src="sso.js"></script>
 <script data-k>
 {
 const $=id=>document.getElementById(id);
@@ -711,7 +712,7 @@ if(linkErr)history.replaceState(null,'',SITE);
 if(!window.supabase||!/^https:\/\/[a-z0-9]{20}\.supabase\.co$/.test(cfg.url||'')||!cfg.key)gate('setup');
 else{
   gate('loading');
-  sb=window.supabase.createClient(cfg.url,cfg.key,{auth:{flowType:'pkce',persistSession:true,autoRefreshToken:true,detectSessionInUrl:true,storageKey:'mmt-auth'}});
+  sb=window.supabase.createClient(cfg.url,cfg.key,{auth:{flowType:'pkce',persistSession:true,autoRefreshToken:true,detectSessionInUrl:true,storageKey:'chappy-auth',storage:window.chappySSO}});
   sb.auth.onAuthStateChange((ev,session)=>{setTimeout(()=>{
     if(ev==='PASSWORD_RECOVERY'){stamp(Date.now());recovering=true;user=session&&session.user;gate('reset');return}
     if(ev==='SIGNED_OUT'){if(user||mode!=='signin')lockOut();return}
